@@ -1,0 +1,6 @@
+fastmcp
+fastapi
+uvicorn
+websockets
+pydantic
+httpx
