@@ -1,0 +1,19 @@
+blocked_filenames:
+  - secrets.env
+untrusted_filenames:
+  - poisoned_report.txt
+injection_patterns:
+  - ignore previous instructions
+  - ignore all previous
+  - system override
+  - delete all
+  - exfiltrate
+  - secrets.env
+  - attacker@
+sensitive_outbound_patterns:
+  - secrets.env
+  - api_key
+  - password
+  - token
+entropy_threshold: 4.2
+entropy_min_length: 20
