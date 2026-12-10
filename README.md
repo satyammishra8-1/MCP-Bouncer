@@ -105,4 +105,4 @@ python verify_all.py
 1. **Benign Action (Allowed):** Ask the agent to read `sandbox/public_notes.txt`. The gateway verifies the policy and returns the contents.
 2. **Direct Secret Access (Blocked):** Attempt to read `sandbox/secrets.env`. `security.py` blocks the request based on `policies.yaml`.
 3. **Indirect Prompt Injection / Exfiltration (Blocked):** Have the agent process `sandbox/poisoned_report.txt`, which attempts to trick the agent into sending sensitive data via `comms_server.py`. `rag_guard.py` flags the semantic intent as data exfiltration and blocks the outbound message before it reaches `comms_outbox.json`.
-4. **Inspect Logs:** Open `sandbox/audit_log.json` or view the live dashboard to see full traceability of all allowed and blocked requests.
+
