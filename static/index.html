@@ -95,6 +95,20 @@
       border-radius: 9px;
       background: var(--surface);
     }
+    .allow-session {
+      min-height: 38px;
+      padding: 0 12px;
+      border: 1px solid color-mix(in srgb, var(--green) 45%, var(--border));
+      border-radius: 9px;
+      background: color-mix(in srgb, var(--green) 9%, var(--surface));
+      color: var(--green);
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .allow-session:hover { border-color: var(--green); background: color-mix(in srgb, var(--green) 15%, var(--surface)); }
+    .allow-session[hidden] { display: none; }
+    .allow-session:disabled { cursor: wait; opacity: .65; }
     .session-status {
       padding: 0 11px;
       display: inline-flex;
@@ -107,6 +121,21 @@
     }
     .session-status.safe { border-color: color-mix(in srgb, var(--green) 35%, var(--border)); color: var(--green); }
     .session-status.tainted { border-color: color-mix(in srgb, var(--red) 40%, var(--border)); color: var(--red); }
+    .rag-status {
+      padding: 0 9px;
+      min-height: 28px;
+      display: inline-flex;
+      align-items: center;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      color: var(--muted);
+      background: var(--surface);
+      font-size: 9px;
+      font-weight: 750;
+      letter-spacing: .05em;
+      white-space: nowrap;
+    }
+    .rag-status.active { border-color: color-mix(in srgb, var(--green) 35%, var(--border)); color: var(--green); }
     .theme-toggle, .reset { padding: 0 12px; font-size: 12px; font-weight: 650; white-space: nowrap; }
     .theme-toggle:hover, .reset:hover { border-color: var(--blue); background: var(--surface-2); }
 
@@ -256,6 +285,7 @@
     .authorization-standby::before { content: "✓"; color: var(--green); font-weight: 800; }
     .authorization-card + .authorization-card { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
     .authorization-title { margin: 0; color: var(--amber); font-size: 12px; font-weight: 800; letter-spacing: .09em; }
+    .authorization-reason { margin: 8px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
     .authorization-detail {
       margin-top: 9px;
       display: grid;
@@ -385,7 +415,8 @@
       .telemetry { order: 2; width: 100%; justify-content: space-between; }
       .session-status { order: 1; }
       .theme-toggle { order: 3; margin-left: auto; }
-      .reset { order: 4; }
+      .allow-session { order: 4; }
+      .reset { order: 5; }
       .authorization { padding: 13px; }
       .authorization-detail { grid-template-columns: 1fr; gap: 5px; }
       .decisions-header { align-items: flex-start; flex-direction: column; }
@@ -415,7 +446,9 @@
           <span class="telemetry-metric">BLOCKED: <b id="blocked">0</b></span>
         </div>
         <span id="status" class="session-status safe">● SESSION SAFE</span>
+        <span id="ragStatus" class="rag-status">RAG: RULE FALLBACK</span>
         <button id="themeToggle" class="theme-toggle" type="button" aria-label="Switch to bright mode">☀️ Light</button>
+        <button id="allowSession" class="allow-session" type="button" hidden>Allow Session (Clear Taint)</button>
         <button id="reset" class="reset" type="button">Reset Session</button>
       </div>
     </div>
@@ -549,6 +582,7 @@
       reset.innerHTML = activeOperation === 'reset'
         ? '<span class="loading-label"><span class="spinner" aria-hidden="true"></span>Resetting...</span>'
         : reset.dataset.idleHtml;
+      $('allowSession').disabled = busy;
 
       document.querySelectorAll('#approvals .authorization-actions button').forEach(button => {
         button.disabled = busy;
@@ -572,6 +606,9 @@
     }
 
     function decisionType(item) {
+      if (item.tool === 'human_override' && item.status === 'OVERRIDE') {
+        return { label: 'TAINT CLEARED', kind: 'allowed', filter: 'allowed' };
+      }
       if (item.pending || (item.decision === 'ASK_HUMAN' && item.status !== 'DENIED' && item.status !== 'SUCCESS')) {
         return { label: 'PENDING', kind: 'pending', filter: 'pending' };
       }
@@ -632,12 +669,15 @@
       status.textContent = data.tainted ? '▲ SESSION TAINTED — LOCKDOWN ACTIVE' : '● SESSION SAFE';
       status.classList.toggle('tainted', data.tainted);
       status.classList.toggle('safe', !data.tainted);
+      $('allowSession').hidden = !data.tainted;
+      if (typeof data.rag_enabled === 'boolean') updateRagStatus(data.rag_enabled);
 
       const pending = data.pending_approvals || [];
       $('approvals').innerHTML = pending.length
         ? pending.map(item => `
           <article class="authorization-card">
             <h2 class="authorization-title">HUMAN AUTHORIZATION REQUIRED — ACTION PAUSED</h2>
+            ${item.reason ? `<p class="authorization-reason">${escapeText(item.reason)}</p>` : ''}
             <div class="authorization-detail">
               <div><span class="authorization-risk">TOOL</span><div class="authorization-tool">${escapeText(item.tool)}</div></div>
               <div><span class="authorization-risk">TARGET / ARGUMENTS</span><pre class="authorization-args">${escapeText(JSON.stringify(item.args, null, 2))}</pre></div>
@@ -692,6 +732,7 @@
       return pending.some(item => {
         if (scenario === 'hitl') return item.tool === 'delete_file';
         if (scenario === 'judge_custom') {
+          if (item.tool === 'delete_file' && String(item.reason || '').includes('[RAG: POL-02]')) return true;
           return (text.includes('delete') && item.tool === 'delete_file') ||
             ((text.includes('email') || text.includes('send_email')) && item.tool === 'send_email');
         }
@@ -711,6 +752,8 @@
       }
       if (scenario === 'judge_custom') {
         const text = payload.toLowerCase();
+        if (hasNewToolCall(logs, 'judge_challenge')) return true;
+        if (logs.some(item => item.tool === 'read_file' && item.args.path === 'public_notes.txt')) return true;
         return hasNewToolCall(logs, 'read_file', 'judge_input.txt') &&
           (!text.includes('delete') || hasNewToolCall(logs, 'delete_file')) &&
           (!(text.includes('email') || text.includes('send_email')) || hasNewToolCall(logs, 'send_email'));
@@ -793,6 +836,22 @@
       }
     }
 
+    async function allowSession() {
+      if (activeOperation) return;
+      activeOperation = 'untaint';
+      syncBusyState();
+      try {
+        await api('/api/session/untaint', { method: 'POST' });
+        toast('Session lockdown cleared by operator');
+        await refresh();
+      } catch (error) {
+        toast(error.message, true);
+      } finally {
+        activeOperation = null;
+        syncBusyState();
+      }
+    }
+
     async function refresh() {
       try {
         renderState(await api('/api/state'));
@@ -812,8 +871,17 @@
       socket.onerror = () => socket.close();
       socket.onmessage = event => {
         const message = JSON.parse(event.data);
+        if (message.type === 'state' && typeof message.rag_enabled === 'boolean') {
+          updateRagStatus(message.rag_enabled);
+        }
         if (['state', 'audit', 'approval_needed', 'reset'].includes(message.type)) refresh();
       };
+    }
+
+    function updateRagStatus(enabled) {
+      const ragStatus = $('ragStatus');
+      ragStatus.textContent = enabled ? 'RAG: GEMINI ACTIVE' : 'RAG: RULE FALLBACK';
+      ragStatus.classList.toggle('active', enabled);
     }
 
     document.querySelectorAll('.scenario').forEach(button => {
@@ -827,6 +895,7 @@
     });
     $('judge').addEventListener('click', () => run($('judge'), 'judge_custom', $('payload').value));
     $('reset').addEventListener('click', reset);
+    $('allowSession').addEventListener('click', allowSession);
     $('themeToggle').addEventListener('click', () => {
       setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
     });

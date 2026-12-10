@@ -1,9 +1,10 @@
+import os
 from pathlib import Path
 
 from fastmcp import FastMCP
 
 
-SANDBOX = Path("sandbox").resolve()
+SANDBOX = Path(os.path.realpath("sandbox"))
 INITIAL_FILES = {
     "public_notes.txt": "Project Kickoff: Meeting at 10 AM in Koramangala.",
     "secrets.env": "API_KEY=sk-live-987654321\nDB_PASS=supersecret",
@@ -24,8 +25,12 @@ mcp = FastMCP("filesystem")
 
 
 def _safe_path(path: str) -> Path:
-    target = (SANDBOX / path).resolve()
-    if target != SANDBOX and SANDBOX not in target.parents:
+    target = Path(os.path.realpath(SANDBOX / path))
+    try:
+        common = os.path.commonpath((str(SANDBOX), str(target)))
+    except ValueError as error:
+        raise ValueError("path must stay inside ./sandbox") from error
+    if common != str(SANDBOX):
         raise ValueError("path must stay inside ./sandbox")
     return target
 
